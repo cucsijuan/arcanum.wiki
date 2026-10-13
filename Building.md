@@ -1,0 +1,107 @@
+# Building Arcanum
+
+## Requirements
+- .NET SDK 8
+- Godot 4.7 **.NET** build (the standard build can't compile C#), with the matching export templates installed
+  (Editor → Manage Export Templates).
+
+## Running from source
+- `dotnet test Arcanum.sln` runs every test suite (engine, data, network).
+- Open the project folder in Godot .NET and press Play, or run `godot --path .` from a terminal.
+- Content modules: in editor builds a module checked out next to the project folder (`../arcanum-classic`) is
+  found automatically; otherwise set `ARCANUM_MODULE_PATH` or install it under `user://modules/<module-id>`
+  (Extras → "Install module from zip…" does this from a module's release zip).
+
+## Interface art
+The gold frames, buttons and dividers come from a private art pack that is not in this repository (`ui-art/` is
+ignored). The game uses only its baked kit (`kit/`: each piece cropped and scaled to the size it is drawn at, with
+`kit.json` giving the 9-slice margins that keep corners whole); `tools/bake_kit.py` in the art repository rebuilds it
+from the source art (`python tools/bake_kit.py --preview out.png` draws every piece stretched, to check the slicing).
+To get it locally, run `tools/ui-art.sh` (it copies the kit from `../arcanum-ui-art`, or from the folder in
+`ARCANUM_UI_ART`) and re-import the project. Without it the game runs and draws plain panels and buttons. Release
+builds clone the pack with the `EOS_SDK_TOKEN` secret, keep only the kit, and warn when that fails.
+
+The kit also holds the picture playmats, as `kit/mats/<id>.jpg` (locally `ui-art/kit/mats/<id>.jpg`). Without them the
+playmats show the grid. To add one: use a JPG about 3.5:1 (e.g. 3200×920 px) with the key art in the upper middle (about
+2100 px wide) and about 40 px free at the edges, no baked corners or transparency. A picture playmat fills its area without
+stretching. When the area is wider than the picture, the picture is cut a little above the middle (`Playmat.PictureFocus`
+= 0.3: 30% of the cut comes off the top, 70% off the bottom), so keep heads and key figures in the upper middle and expect
+the bottom to sit under the hand. Each playmat can have its own cut in `kit/mats/mats.json` (next to the pictures): `{"focus": {"<id>": 0.55}}`, from 0 (keeps the top) to 1 (keeps the bottom); 0.5 cuts both equally. A playmat not listed uses 0.3 (`Playmat.FocusOf` in `scripts/UI/Board/Playmat.cs`). Release exports include `ui-art/kit/mats/*.json`. The far seat's playmat (the top half, and the career table's top mat) lies turned round
+(rotated 180°), as across a table. Then put the file in the art pack,
+add the id and label to `BoardStyle.Playmats` and the id to `BoardStyle.PicturePlaymats` (`scripts/UI/Board/BoardStyle.cs`),
+and give it a price in the module's `career/career.json` (`playmats`).
+
+## Desktop exports
+Create the presets once in Project → Export (they are stored in `export_presets.cfg`, which is not committed
+because it can contain signing credentials):
+
+| Preset | Notes |
+|--------|-------|
+| Linux (x86_64) | Ships `Arcanum.x86_64` plus the `data_Arcanum_linuxbsd_x86_64` folder; keep them together. |
+| Windows Desktop (x86_64) | Ships `Arcanum.exe` plus `data_Arcanum_windows_x86_64`. Exporting from Linux works. |
+| macOS (universal) | Exports from Linux unsigned; on a Mac, open it once with right-click → Open. |
+
+Command-line export (after creating the presets): `godot --headless --path . --export-release "Linux" build/linux/Arcanum.x86_64`.
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`): pushing a tag `vX.Y.Z` (matching
+`config/version` in `project.godot`) runs the tests, exports Linux and Windows with the presets in
+`.github/export/export_presets.cfg` and publishes a release with both zips and the notes in `docs/releases/vX.Y.Z.md`.
+Running the workflow by hand only exports, keeping the zips as workflow artifacts.
+
+`tools/release.sh` does the whole release. It asks for the version, sets it in `project.godot`, creates the release notes from the last notes' Install section and opens them in `$EDITOR` when they're missing, builds and runs the tests, optionally tests the export on GitHub, commits `Version X.Y.Z` with any changed tracked files (after asking), pushes, and after confirmation pushes the tag and waits for the release.
+
+The project wiki (https://github.com/cucsijuan/arcanum/wiki) mirrors docs/: the player guide (`docs/guide/`), the developer docs (building, engine-map, card-scripts, career-mode, online-services, roadmap; review-backlog stays out) and the release notes. `tools/wiki_sync.py` builds the pages: links between docs become wiki links, other relative links point at the file on GitHub, a Home page and a sidebar are generated, and each page names its source file. Pages that don't come from docs/ are removed. Without options it writes the pages to a temporary clone and shows what changed; `--push` publishes them. `tools/release.sh` runs it with `--push` at the end of a release. Edit docs/, never the wiki.
+
+## Debug options
+Environment variables useful while developing and testing:
+
+| Variable | Effect |
+|----------|--------|
+| `ARCANUM_SEED=<n>` | Reproducible first game |
+| `ARCANUM_VS_BOT=1` | The demo game's second player is the computer |
+| `ARCANUM_SANDBOX=1` | Demo game (and a career match) starts from the prepared sandbox board |
+| `ARCANUM_DECKS=<a>,<b>` | Demo game uses these module decks |
+| `ARCANUM_COMMANDER=1` | Demo game is a commander game with the module's commander decks |
+| `ARCANUM_COMMANDER_DECKS=<prefix>` | With `ARCANUM_COMMANDER`: use the module decks whose names start with the prefix |
+| `ARCANUM_LIMITED=draft\|sealed` | Opening the limited screen runs a whole event on its own (with `ARCANUM_AUTOPLAY=1`) |
+| `ARCANUM_LIMITED_SOURCE=<text>` | That event uses the first set or cube whose id contains the text (`cube`, `set:abc`) |
+| `ARCANUM_PLAYERS=<2-4>` | Number of players for `ARCANUM_COMMANDER` (default 4) |
+| `ARCANUM_AUTOPLAY=1` | Local seats play themselves (smoke tests) |
+| `ARCANUM_AUTOPLAY=showcase:<Decision>` | Autoplay until the first decision of that type, then freeze (screenshots) |
+| `ARCANUM_TEST_UNDO=1` | With autoplay, undo now and then to exercise replay |
+| `ARCANUM_OPEN_DECK=<n>` | Deck builder opens the n-th deck |
+| `ARCANUM_SUGGEST=1` | With `ARCANUM_OPEN_DECK`: the deck builder opens on the suggestions (commander decks, and decks in a format the module's deck search covers); with `ARCANUM_OPEN=career ARCANUM_CAREER_PAGE=decks`, the career deck desk does, for the first career deck |
+| `ARCANUM_DESK_FORMATS=<id>,<id>,...` | With `ARCANUM_OPEN=career ARCANUM_CAREER_PAGE=decks`: switches the first career deck's format to each id in turn (half a second apart) |
+| `ARCANUM_OPEN=career` | The main menu opens the career at once; `ARCANUM_CAREER_PAGE=<page>` then opens a page (`decks`, `event`, `enter` enters today's first event, paying with boosters for a draft that takes them, else cash; the full list is in `CareerScreen.cs`) |
+| `ARCANUM_CAREER_TABLE=<n>` | Every career match and event is played at the store's n-th table (from 1) |
+| `ARCANUM_CAREER_MATS=<mine>,<theirs>` | Career matches show those playmat ids on the two seats (`none` for no playmat) |
+| `ARCANUM_MODULE_PATH=<dir>` | Use a content module from this folder |
+| `ARCANUM_UPDATE_FROM=<version>` | The update check runs as if the game were that version (shows the update dialog; outside an exported build it offers the download page) |
+| `ARCANUM_OPEN=online` | The main menu opens the online screen at once (exported builds can't be given a scene) |
+
+Online play can be tested with two instances on one machine (run `res://scenes/online/Online.tscn`; add
+`ARCANUM_AUTOPLAY=1` so the players play themselves):
+
+| Variable | Effect |
+|----------|--------|
+| `ARCANUM_ONLINE_HOST=<port>[,<players>]` | Hosts at once with the first deck; free seats go to the computer after `ARCANUM_ONLINE_WAIT` seconds (default 20); starts when the lobby is complete |
+| `ARCANUM_ONLINE_EVENT=draft\|sealed` | With `ARCANUM_ONLINE_HOST`: hosts a limited event with the first booster source instead |
+| `ARCANUM_ONLINE_JOIN=<address>` | Joins the game at that address (`127.0.0.1:47013`) |
+| `ARCANUM_ONLINE_CODE=<code>` | Joins the lobby with that invite code (the host prints it) |
+| `ARCANUM_ONLINE_BROWSE=1` | Joins the first lobby the lobby browser finds |
+| `ARCANUM_ONLINE_DECK=<n>` | Deck to bring (n-th in the list) |
+| `ARCANUM_ONLINE_REJOIN=1` | Gets back into the online game this device last joined |
+
+## Online play
+A player hosts from the Online screen and gives the others an address. The host listens on TCP port 47013 (by
+default): players on the same network join with its local address; players elsewhere need the port forwarded to the
+host (it is tried automatically with UPnP), and a firewall on the host must allow it (on Fedora:
+`sudo firewall-cmd --add-port=47013/tcp`). Every player needs the same game version and content module.
+
+On the same network the host's lobby also shows up in every player's **Open lobbies** list and can be joined with its
+invite code: lobbies are announced on UDP port 47014 and players connect to a TCP port the system picks, so a firewall
+on the host must allow those too. See [online-services.md](Online-Services).
+
+
+---
+*This page is made from [`docs/building.md`](https://github.com/cucsijuan/arcanum/blob/main/docs/building.md); edit it there.*
