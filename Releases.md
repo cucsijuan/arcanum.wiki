@@ -1,5 +1,6 @@
 # Release notes
 
+- [v0.28.0](Release-v0.28.0)
 - [v0.27.1](Release-v0.27.1)
 - [v0.27.0](Release-v0.27.0)
 - [v0.26.1](Release-v0.26.1)
