@@ -43,7 +43,9 @@ Game content (scripts, sets, decks) lives in the content module repository, not 
 
 Large groups of related vocabulary get their own partial files so the main switch stays readable: e.g. `CardScript.Heroes.cs`
 (`ParseHeroesEffect` / `ParseHeroesQuantity`, tried first by `ParseEffect` / `ParseQuantity`), `Effects.Heroes.cs` (the records) and
-`Game.Heroes.cs` (`ApplyHeroesAsync`, `EvalHeroes`). Follow that pattern for a new group.
+`Game.Heroes.cs` (`ApplyHeroesAsync`, `EvalHeroes`). The commander decks of the heroes set use the same split: `CardScript.HeroesCommander.cs` (`ParseHeroesCommanderEffect`,
+`ParseHeroesCommanderQuantity`), `Effects.HeroesCommander.cs` and `Game.HeroesCommander.cs` (`ApplyHeroesCommanderAsync`,
+`EvalHeroesCommander`). Follow that pattern for a new group.
 
 `Replacements` is a `long` flag set and is full; new card-wide rules are `bool` (or value) properties on `CardDefinition`, parsed in
 `CardScript` and merged in its `Merge`.
@@ -115,6 +117,35 @@ own ratings only.
 | Grade strip, tooltip and credit line on cards | `scripts/UI/Career/DraftGrades.cs`, shown in `scripts/UI/Career/EventScreen.cs` and `scripts/UI/Career/DeckDesk.cs` |
 | Career table mats (`TableMat` overlays, picture playmats via `Playmat.Picture`, `ApplyPlaymats`, mat rects from the table's JSON) | `scripts/UI/Board/Playmat.cs`, `scripts/UI/Board/GameBoard.cs` |
 | Tests | `tests/Arcanum.Data.Tests/DraftRatingsTests.cs`, `tests/Arcanum.Engine.Tests/LimitedBotTests.cs` |
+
+## Card search
+
+The search language (keywords, `or`, parentheses, `-`, sorting) is read once into a `CardFilter`, which every card box uses.
+A screen can add its own number terms: a `SearchTerms` maps a keyword to a value for the card, its printing and the item the
+screen searches.
+
+| Piece | Where |
+|-------|-------|
+| Parsing, keywords, `CardFilter.Matches`, `Sort`, warnings | `Arcanum.Data/CardData/CardSearch.cs` |
+| `CardDatabase.Filter(text, extra)` | `Arcanum.Data/CardData/CardDatabase.cs` |
+| Search box: reads the filter, warnings in the tooltip and the amber text, help line from `SearchTerms.Help` | `scripts/UI/Menu/CardSearchBox.cs` |
+| Career desk terms (`usd`, `price`, `p`; `qty`, `copies`, `owned`: copies not in decks while the toggle is on) | `scripts/UI/Career/DeckDesk.cs` (`CareerTerms`) |
+| Tests | `tests/Arcanum.Data.Tests/CardSearchTests.cs` |
+
+## Set scenes
+
+A set file may list its scenes: cards whose art joins edge to edge into one picture. `SetDefinition.Parse` reads the
+`scenes` array into `SetDefinition.Scenes` (`SceneSpec`: name, columns, and the collector numbers of each place, row by row
+from the top left). A cell may hold several numbers when one art is printed under more than one number. The career
+collection shows one scene at a time; cards not owned are drawn grey (`CardNode.Greyed`, the `grey` uniform of
+`shaders/rounded_card.gdshader`).
+
+| Piece | Where |
+|-------|-------|
+| `scenes` in the set file, `SceneSpec`, `ParseScene` | `Arcanum.Data/Limited/SetDefinition.cs` |
+| Scene picker, grid, grey cards (`Scenes (N)` toggle) | `scripts/UI/Career/DeckDesk.cs` |
+| Greyed card | `scripts/UI/Board/CardNode.cs`, `shaders/rounded_card.gdshader` |
+| Tests | `tests/Arcanum.Data.Tests/SetPackTests.cs` |
 
 ## Adding a mechanic
 
