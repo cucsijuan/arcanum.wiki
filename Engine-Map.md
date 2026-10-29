@@ -85,6 +85,9 @@ Large groups of related vocabulary get their own partial files so the main switc
 | Commander rules | `Game.Commander.cs` |
 | Per-card and per-game state | `State/Card.cs`, `State/Player.cs`, `State/GameState.cs`, `State/StackItem.cs` |
 | Events the UI and log see | `Events/GameEvent.cs` |
+| Game modes (Lua plugins: emblems, hooks, `ModeHost` actions) | `GameModes/IGameMode.cs` (the interface and `GameModeException`), `Game.Modes.cs` (`BeginMode` makes the emblems, `RunModeAsync` runs a hook and stops a failing mode, `DeliverModeEventsAsync`, `ModeHost`); `GameConfig.Mode` makes a fresh mode per game (`GameConfig.cs`). Hook points: `on_start` after the opening hands in `RunAsync` (`Game.cs`); `on_step` in `StepAsync` (`Game.Turn.cs`), before cleanup's turn-based actions and before priority otherwise; `on_event` and `check` in `SettleBeforePriorityAsync` (`Game.Priority.cs`) and in the cleanup loop (`Game.Turn.cs`); events are queued in `Emit` (`Game.cs`). `ModeAnnounced` (`Events/GameEvent.cs`) |
+| Game mode scripts (declaration, deck rules, the Lua sandbox and `game` API, event tables) | `Arcanum.Data/GameModes/`: `GameModeScript.cs` (the `mode { … }` fields, `ApplyTo`, the emblem), `LuaGameMode.cs` (the sandbox, the `game` table, instruction budget, actions that wait for a player), `LuaValues.cs` (Lua tables to card script JSON, engine events to tables). Format rules of a mode: `FormatRules.Mode` (`Arcanum.Data/Formats/FormatRules.cs`). Reference: [game-modes.md](https://github.com/cucsijuan/arcanum/blob/main/docs/game-modes.md) |
+| Game modes in the client and online | `App.LoadGameModes` (`scripts/Client/App.cs`, loads `res://modes`, the module's `modes/` and `user://modes`); `MatchSetup.Mode` and `PlaySetup` (player count); `GameBoard` (`ARCANUM_MODE`, announcement); `EventLogFormatter` (`ModeAnnounced`); `Joined.Mode` (`Net/Protocol/Messages.cs`) and `LobbyHost` (`Net/Lobby/LobbyHost.cs`, the host's copy of the mode runs the game); `OnlineService` (`LobbyModeFormat`, `HostedSave.Mode`) |
 | Tournament rounds, Swiss standings and tiebreakers, playoffs, drops, round clock (`RoundMinutes`, `Deadline`, `TimeUp`, `EndOnTime`) (career and limited events) | `Arcanum.Data/Limited/LimitedEvent.cs`; time called on the game by `LimitedService.EndIfTimeUp` (`scripts/Client/LimitedService.cs`) |
 | Career calendar: `when`, `months`, multi-day runs, attendance, `invitational` and invitations | `Arcanum.Data/Career/CareerRules.cs` (calendar section) |
 | Offspring (the optional cost at cast; the 1/1 token copy when it enters, from last known information if it has left) | `OffspringTrigger` added by `CardFactory` (`Arcanum.Data/CardData/CardFactory.cs`); `CastingChoices.OffspringPaid` (`Game.CastingCosts.cs`) and `SpellOnStack.OffspringPaid` (`State/StackItem.cs`); `_enteringOffspring` in `MoveCardAsync` (`Game.Zones.cs`) sets `Card.OffspringPaid` (`State/Card.cs`); `LastKnown.OffspringPaid`; quantity `offspringPaid` (`Game.Abilities.cs`); `ResolvingSourceGone` (`Game.SourceObject.cs`) |
@@ -249,6 +252,31 @@ collection shows one scene at a time; cards not owned are drawn grey (`CardNode.
 | Scene picker, grid, grey cards (`Scenes (N)` toggle) | `scripts/UI/Career/DeckDesk.cs` |
 | Greyed card | `scripts/UI/Board/CardNode.cs`, `shaders/rounded_card.gdshader` |
 | Tests | `tests/Arcanum.Data.Tests/SetPackTests.cs` |
+
+## Career service and online career events
+
+The career rules run in the game and in the career service (`CareerRules.Replay`, through `CareerChecker`). The
+service seals a career's checked actions, and online career events run through it. Product rules are in
+[career-mode.md](Career-Mode).
+
+| Piece | Where |
+|-------|-------|
+| Sync: replay of new actions, seal up to the first that fails, import of older careers (`CareerChecker`) | `src/Arcanum.Data/Career/CareerChecker.cs` |
+| Seal: hash chain, ECDSA P-256 signature, public keys, sync request and response (`CareerSeal`, `CareerSeals`) | `src/Arcanum.Data/Career/CareerSeal.cs` |
+| Online event rules: check-in times, seating, hosts, confirmed results, ranks and points (`OnlineEvents`, `OnlineTable`, `TableReport`) | `src/Arcanum.Data/Career/OnlineEvents.cs` |
+| Online entry and result (`EnterEvent.Online`; `FinishEvent` with `Table`, `Players`, `Pvp`); online prizes | `src/Arcanum.Data/Career/CareerAction.cs`, `src/Arcanum.Data/Career/CareerRules.cs` (`Enter`, `Finish`) |
+| Service endpoints | `server/Arcanum.CareerService/Program.cs` |
+| Service: online tables, host reports, results, leaderboards (SQLite) | `server/Arcanum.CareerService/EventDesk.cs` |
+| Service: checked careers (SQLite) | `server/Arcanum.CareerService/CareerStore.cs` |
+| Service: EOS Connect ID token check | `server/Arcanum.CareerService/EosIdentity.cs` |
+| Service: career world per content version, built at start | `server/Arcanum.CareerService/CareerWorlds.cs` |
+| Service: systemd unit, Caddy, deploy scripts | `server/Arcanum.CareerService/deploy/` |
+| Client: sync and checked status | `scripts/Client/CareerService.Check.cs` |
+| Client: check-in, table, result, leaderboards | `scripts/Client/CareerService.Online.cs` |
+| Client: the table's unlisted lobby, started when its people are in | `scripts/Client/OnlineService.CareerTable.cs` |
+| Client: EOS ID token (`IdTokenAsync`, `IIdentityTokens`) | `scripts/Client/OnlineService.Directory.cs`, `scripts/Client/Eos/EosOnlineServices.cs` |
+| Client: online event screen and standings | `scripts/UI/Career/EventScreen.Online.cs`, `scripts/UI/Career/CareerScreen.Standings.cs` |
+| Tests | `tests/Arcanum.Data.Tests/CareerSealTests.cs`, `tests/Arcanum.Data.Tests/OnlineEventsTests.cs` |
 
 ## Adding a mechanic
 
