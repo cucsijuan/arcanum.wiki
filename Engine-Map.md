@@ -25,7 +25,27 @@ Game content (scripts, sets, decks) lives in the content module repository, not 
    isn't fully supported. Keywords a script must spell out are in `ScriptedKeywords`; derived ones in `SupportedKeywords`. Flavor and
    ability words before " — " are labels and are stripped before keywords are derived.
 3. `CardDatabase` (`CardData/CardDatabase.cs`) holds every card by name, links pairs that need each other (meld), and lists what can
-   be searched, collected and built with.
+   be searched, collected and built with. The client gets it from the card cache when there is one (see below).
+
+## Card cache
+
+`CardCache` (`Arcanum.Data/CardData/CardCache.cs`) keeps the built `CardDatabase` on disk, as `user://card_data/<module id>/cards.v14-<module version>.cache`,
+next to the compact card file. It stores the records (each string once), the lookups exactly as built (by name, including the
+adventurer first-face aliases, the sorted order, tokens by name, meld links), each card's support and name, the sets, and the
+nonbasic-land and creature name lists. Definitions are not stored.
+
+- **Key** (`CardCache.Key`): a cache is used only when the format, the builds of `Arcanum.Data` and `Arcanum.Engine` (their module
+  version ids), the compact card file (name, size, last write) and every `scripts/*.json` file (name, size, last write; contents instead of last write where every file has the same time, as
+  in a read-only image stamped with its mount time) match the
+  ones it was written from. Any change makes the cache read as missing.
+- **Rebuild** (`ContentLoader`, `scripts/Client/ContentLoader.cs`): a missing cache makes every card, shows "Preparing cards (once
+  after an install or update)… N%", writes the cache and deletes older `cards*.cache` files. Writing goes through a temporary file.
+- **Lazy definitions**: a `CardEntry` read from the cache makes its `Definition` the first time it is asked for (once, thread-safe).
+  `CardDatabase.MakeDefinitionsAsync` makes the rest on the thread pool after loading. `ContentModule.ScriptReader()` parses one
+  card's script by oracle id for this; it gives the same result as `ContentModule.LoadScripts`.
+- **Keeping it right**: a new field on `CardRecord`, `Printing`, `CardFaceRecord`, `RelatedToken` or `PrintingPrices` needs
+  `CardCache`'s writer and reader updated. `CardCacheTests.EveryRecordFieldIsKept` fails until it is. A change to the file's
+  layout (what the writer and reader store) needs the cache's `Format` number bumped, so older files read as missing.
 
 ## Scripts
 
@@ -60,12 +80,15 @@ Large groups of related vocabulary get their own partial files so the main switc
 | Quantities by target loyalty, domain, distinct powers, graveyard mana values, cards milled or drawn this way | `EvalFracture` (`Game.Fracture.cs`); parsed by `ParseFractureQuantity` (`Arcanum.Data/Scripts/CardScript.Fracture.cs`) |
 | Filters | `Matches` (`Game.Layers.cs`), targeting in `Game.FiltersAndTargeting.cs` |
 | Triggered abilities | `Observers` and `QueueObservers` (`Game.Triggers.cs`); trigger bookkeeping in `Game.TriggerTracking.cs` |
-| Static abilities, layers | `RecomputeContinuousEffects` (`Game.Layers.cs`). Every layer and sublayer runs through `ApplyLayer` (`Game.LayerDependencies.cs`), which orders its effects by dependency, then timestamp (rule 613.8); `NextInDependencyOrder` picks the next one. `EffectLocks` keeps an effect on the objects it first applied to in every later layer (rule 613.6), even after its ability is lost |
+| Static abilities, layers | `RecomputeContinuousEffects` (`Game.Layers.cs`). Every layer and sublayer runs through `ApplyLayer` (`Game.LayerDependencies.cs`), which orders its effects by dependency, then timestamp (rule 613.8); `NextInDependencyOrder` picks the next one. `EffectLocks` keeps an effect on the objects it first applied to in every later layer (rule 613.6), even after its ability is lost. The preliminary layer 6 pass (`ApplyAbilityLayer`) decides which abilities are granted for layers 2 to 5, and abilities lost in layer 6 still count there |
+| Switching power and toughness (`switchPowerToughness`, layer 7d) | `SwitchPowerToughness` adds an until-end-of-turn effect with `SwitchesPowerToughness` (`Game.Effects.Part4.cs`); the 7d pass in `Game.Layers.cs` swaps them, two switches undo each other |
+| Land types set by a static (`setLandType`, rule 305.7, in the land-type layer) | `LandTypeSetBy` (`Game.Layers.cs`), with `SetLandType` on `StaticAbility` (`Abilities/StaticAbility.cs`) |
 | Casting, costs, modes, X | `Game.Priority.cs` (casting flow), `Game.CastingCosts.cs` (ways to cast, `CanPayToCast`) |
 | Mana payment | `Rules/ManaPayment.cs`, `Mana/ManaCost.cs`, `Mana/ManaPool.cs` |
 | Zone changes and their replacements | `MoveCardAsync` (`Game.Zones.cs`) |
 | Cards outside the game (a sideboard; `revealTwoFromOutsideOpponentChooses`) | `Zone.Outside` (`State/Zone.cs`; hidden like the library and hand, `IsPublic`), `Player.Outside` (`State/Player.cs`). Game setup (`Game.cs`) puts each `PlayerSetup.Sideboard` (`GameConfig.cs`) there. A deck's sideboard comes from `DeckList.ResolveSideboard` (`Arcanum.Data/Decks/DeckList.cs`); in limited play, `EventSeat.SideboardFromPool` (`Arcanum.Data/Limited/LimitedEvent.cs`) gives the pool's cards not in the deck |
 | Preparation cards and Empower Jace (the copy in exile, its cast, unpreparing) | `Game.Prepared.cs`; the cast list is `PreparedSpells` (`Game.Priority.cs`), leaving the battlefield calls `Unprepare` (`Game.Zones.cs`) |
+| Modal double-faced cards (layout `modal_dfc`: either face is cast or played; the face up on the stack, on the battlefield and in other zones, rules 712.11 to 712.14) | `CardDefinition.IsModalDoubleFaced` (`Cards/CardDefinition.cs`), set in `CardFactory.Create` (`Arcanum.Data/CardData/CardFactory.cs`), which builds the card with `CreateTransforming`; `Card.Transformed` and `Card.ManaValue` (`State/Card.cs`); the back-face flags on `PlayLand` and `CastSpell` (`Players/PlayerAction.cs`); both faces listed in `GetLegalActions` (`Game.Priority.cs`), which runs the castable list again with each modal card's back face up; `CastSpellAsync`, `ChooseModalFaceAsync`, `CastableFaces` and `CanBeCastAnyFace` (`Game.Priority.cs`) for effects that cast it; the face on the battlefield in `MoveCardAsync` (`Game.Zones.cs`) |
 | Damage, prevention, redirection | `DealDamageEventAsync` (`Game.Damage.cs`), `Game.ReplacementsAndLife.cs`. Each part of a damage event goes through `ModifyDamagePartAsync` (`Game.Damage.cs`), which takes its modifiers from `DamageModifiers` and asks the affected player for the order (rule 616.1). No question is asked when there is one kind of modifier, or when all of them are preventions that cost and cause nothing (`PlainPrevention`) |
 | Prevention whose effects happen at once (`preventNextFromChosenSource` with `"immediately"`) | `Immediately` on the effect (`Abilities/Effects.cs`), set as `WhenPreventedImmediately` (`Game.SpecialEffects.cs`) on the shield (`PreventionShield`, `State/GameState.cs`); `_preventedDamageEffects` (`Game.Damage.cs`), run after the damage event |
 | Impending (cast for its impending cost, enters with time counters, not a creature while it has one, a counter removed at its controller's end step) | `CastingWayKind.Impending` (`Game.CastingCosts.cs`); `SpellOnStack.Impended` and the enter counters (`Game.Priority.cs`, `_enteringImpended` and `MoveCardAsync`); `Card.Impended` (`State/Card.cs`, set in `Game.Zones.cs`); the type layer (`Game.Layers.cs`) and `ImpendingEndStep` (`Game.Triggers.cs`) |
@@ -81,6 +104,7 @@ Large groups of related vocabulary get their own partial files so the main switc
 | State-based actions | `CheckStateBasedActionsAsync` (`Game.StateBasedActions.cs`) |
 | Role tokens (one Role per controller on a permanent, only the newest stays; rule 704.5y) | the Role check in `CheckStateBasedActionsAsync` (`Game.StateBasedActions.cs`); `"Role token"` in `ScriptedKeywords` (`Arcanum.Data/CardData/CardFactory.cs`) |
 | Turn structure, extra steps | `Game.Turn.cs` |
+| Additional upkeep steps (`additionalUpkeepStep`, rule 500.8; added only during an upkeep step) | `_extraUpkeeps` and `_upkeepsThisTurn` (`Game.Turn.cs`), used like the additional end steps; `AdditionalUpkeepStep` (`Abilities/Effects.Heroes.cs`) is added in `Game.Heroes.cs` |
 | End-of-match procedure when a round's time is up (`CallTime`, the additional turns, a draw) | `Game.cs` (game loop; `TimeCalledAt`, `AdditionalTurns`) |
 | Combat | `Game.Combat.cs` |
 | Goads (`goad`, `forRestOfGame`) | `Goad` in `Game.Effects.Part4.cs` adds to `State.Goads`, or to `State.GoadsForever` for the rest of the game (`State/GameState.cs`). `Game.Combat.cs` reads both; `State.Goads` entries of a goader are removed at that goader's next turn (`Game.Turn.cs`) |
@@ -145,7 +169,7 @@ Large groups of related vocabulary get their own partial files so the main switc
 | Extra triggers when a creature dies (`yourDyingTriggersExtra`) | `ExtraTriggersFromDying` and `YourDyingTriggersExtra` (`Game.Heroes.cs`), added to the trigger count in `Game.Triggers.cs`; a permanent that left the battlefield in the same event counts through `_lookBack` |
 | Extra triggers when permanents enter (`replaces` `ExtraTriggersFromPermanentsEntering`) | `Replacements.ExtraTriggersFromPermanentsEntering` (`Cards/CardDefinition.cs`); `ExtraTriggersFromLandsAndBirds` (`Game.Heroes.cs`), used in `Game.Triggers.cs` |
 | Tokens that copy the equipped creature (`firstTokensCopyEquipped`) | `FirstTokensCopyEquipped` (`Cards/CardDefinition.cs`); `CreateTokenEventAsync` (`Game.Effects.Helpers.cs`) |
-| Activated abilities only opponents may activate (`onlyOpponents`) | `OnlyOpponents` (`Abilities/AbilityDefinition.cs`); the legal actions in `Game.Priority.cs` |
+| Activated abilities only opponents may activate (`onlyOpponents`), or any player may (`anyPlayer`) | `OnlyOpponents` and `AnyPlayer` (`Abilities/AbilityDefinition.cs`); the legal actions in `Game.Priority.cs` |
 | Mana that can't pay generic costs (`cantPayGeneric`) | `ManaOption.CantPayGeneric` (`Cards/ManaOption.cs`); `ManaUnit.CantPayGeneric` (`Mana/ManaPool.cs`); `ApplyPool`, `Apply` and `ApplyTaps` (`Rules/ManaPayment.cs`); `ManaSourceOption.CantPayGeneric` (`Players/ManaPaymentRequest.cs`) for the payment screen |
 | Land mana bonus (`landManaBonus`) | `LandManaBonus` (`Cards/CardDefinition.cs`, `Cards/CompanionCondition.cs`); `AddLandManaBonusAsync` (`Game.Evoke.cs`), called from `Game.Priority.cs` |
 | Spells you control can't be countered, damage doubled by a chosen type, wither for all damage, no draws (`yourSpellsCantBeCountered`, `doublesDamageOfChosenType`, `allDamageWither`, `playersCantDraw`) | `YourSpellsCantBeCountered` checked in `Game.Effects.Helpers.cs`; `DoublesDamageOfChosenType` and `AllDamageWither` in `Game.Damage.cs`; `PlayersCantDraw` in `Game.Zones.cs` |
@@ -153,7 +177,7 @@ Large groups of related vocabulary get their own partial files so the main switc
 | Commander mana rider (`commanderEntersWithCastCountCounters`, `commanderIdentity`) | `ManaRider` (`Abilities/Costs.cs`); counters counted in `Game.Priority.cs` from `Player.CommanderCasts` |
 | Persist and undying (return once with a -1/-1 or +1/+1 counter) | `QueuePersistAndUndying` (`Game.Persist.cs`), called from `Game.Triggers.cs` |
 | Keywords `CantBecomeUntapped`, `CantHaveCounters`, `HexproofFromItsColors` | `Game.Permanents.cs` (untap), `Game.Blight.cs` and `Game.Counters.cs` (counters), `Game.Targeting.cs` (hexproof from the colors) |
-| Counter kinds `dream` and `tower` | `CounterKind` (`Abilities/Effects.cs`) |
+| Counter kinds `dream`, `tower` and `pressure` | `CounterKind` (`Abilities/Effects.cs`) |
 | Champion (`champion`, the `championed` trigger, `returnLinkedExiled`) | `Champion` and `ReturnLinkedExiled` (`Abilities/Effects.cs`); the `Champion` case in `Game.Effects.Part3.cs` links the exiled card (`ExiledWith`) and queues `TriggerEvent.Championed` (`Abilities/AbilityDefinition.cs`); `Champion` is in `ScriptedKeywords` (`Arcanum.Data/CardData/CardFactory.cs`) |
 | Prevent combat damage to your attackers (`preventCombatDamageToYourAttackers`) | `PreventsAll` (`Game.Damage.cs`), with `PreventCombatDamageToYourAttackers` (`Cards/CardDefinition.cs`) |
 | Your creatures' abilities as though they had haste (`yourCreaturesActivateAsThoughHaste`) | `ActivatesAsThoughHaste` (`Game.Priority.cs`) for {T} abilities; `AvailableSources` (`Rules/ManaPayment.cs`) for mana abilities |
@@ -214,6 +238,29 @@ Large groups of related vocabulary get their own partial files so the main switc
 | Subject `eachTarget` with a filter (the targets that match it) | `SubjectKind.EachTarget` with a filter (`Subject` in `Abilities/Targets.cs`; parsed in `CardScript.cs`), resolved in `Game.Effects.cs` with the other subjects |
 | X of an enters-the-battlefield trigger (`countOf` and `upTo` targets) | `Card.CastX` (`State/Card.cs`), set in `Game.Zones.cs`; the trigger's targets take it through `WithRepeatedTargets`, called in `Game.Triggers.cs` where triggered abilities choose targets |
 | Cards in your graveyard gain "cast from your graveyard this turn" (`castFromGraveyardThisTurnEach`, the cards there at resolution) | `PlayableFromGraveyardThisTurn.EachInYourGraveyard` (`Abilities/Effects.cs`), granted in `Game.Effects.Part2.cs` beside the `GrantFlashback` case |
+| Controlling another player (rule 722: `controlPlayerNextTurn`) | `State.PendingPlayerControl` (added in `Game.Effects.Part4.cs`) and `State.ActivePlayerControlledBy` (`State/GameState.cs`). `RunTurnAsync` (`Game.Turn.cs`) takes the latest pending control when the controlled player's turn starts, so a skipped turn doesn't use it (the turn loop in `Game.cs` never runs it). |
+| Decisions of a controlled player (rule 722.4) | `Game.DeciderFor` (`Game.cs`) gives `ControllerOf` the controller; the controller is asked with `ViewFor(player)`, the controlled player's view. Bots answer through `BotController.For(view)` (`Arcanum.Bots/BotController.cs`). Online, `GameClient` (`Arcanum.Net/Client/GameClient.cs`) answers a `Question` from `GameView.ControlledView` when its `For` is the controlled player, and `NetSession.ViewFor` (`scripts/Client/NetSession.cs`) gives the client that view. |
+| Hidden information of a controlled player (rule 722.3) | `ViewBuilder.SeenBy` (`Views/ViewBuilder.cs`) lets the viewer see what the player they control sees. `GameView.ActivePlayerControlledBy` and `GameView.ControlledView` (`Views/GameView.cs`) carry the control to the client. |
+| Control announcements | `PlayerControlled` event (`Events/GameEvent.cs`), announced in `GameBoard` (`scripts/UI/Board/GameBoard.cs`), logged in `EventLogFormatter` (`scripts/UI/Board/EventLogFormatter.cs`), and shown as the "Controlled by" tag in `PlayerArea` (`scripts/UI/Board/PlayerArea.cs`) |
+| Station (rule 702.184a: tap creatures for charge counters) | the station ability is added by `WithStation` (`Arcanum.Data/CardData/CardFactory.cs`); `StationValue` (`Game.Quantities.cs`) counts the tapped creature's power, or its toughness with `stationsWithToughness` |
+| Modular N (rule 702.43a) | `CardFactory` (`Arcanum.Data/CardData/CardFactory.cs`) adds the dies trigger and sets `Modular`; `Game.Zones.cs` puts the counters on it as it enters |
+| One noncreature spell per turn (`EachPlayerOneNoncreatureSpellPerTurn`) | `Player.NoncreatureSpellsCastThisTurn` (`State/Player.cs`), counted in `Game.Priority.cs` and reset in `Game.Turn.cs`; checked in `NoncreatureForbidden` (`Game.CastingCosts.cs`) |
+| Casting from the top of the library (the permanent's `LibraryTopCastFilter`) | `LibraryTopPermissions` (`Game.Priority.cs`): any nonland card at the top that the filter allows, creature or not; used for the ways to cast in `Game.CastingCosts.cs` |
+| Fuse (rule 702.102: cast from hand with both halves as one spell) | `CardDefinition.Fuse.cs` (`Fuse`, `AsFused`, `CanFuse`, `FusedHalves`); the fused cast in `Game.Priority.cs` (`CastSpell` with `Half` = `FusedHalves`, kept in `Card.CastHalf`); the bot casts through `AsFused` (`Arcanum.Bots/BotController.cs`) |
+| Mana from artifact sources (`ManaUnit.FromArtifact`) | `AddPoolMana` (`Game.Priority.cs`) puts it in the pool; `Card.ArtifactManaSpent` (`State/Card.cs`) records the count for the spell when it is paid and is kept when the spell becomes a permanent (`Game.Zones.cs`); `countersPerArtifactManaSpent` is counted in `Game.Counters.cs` |
+| Nonland cards with no printed mana cost (`CardDefinition.NoManaCost`) | no mana-cost way to cast (`CastingWays` in `Game.CastingCosts.cs`) and no granted escape (rule 118.6) |
+| Escape for every nonland card in the graveyard (`GraveyardNonlandCardsHaveEscape`) | `GrantedEscape` (`Game.CastingCosts.cs`) reads the flag from `ExtraRules` (`Cards/CardDefinition.ExtraRules.cs`) |
+| Skipping turns (skip your next turn; an opponent's `opponentsSkipExtraTurns`) | `SkipsTurnAsync` (`Game.Turn.cs`), called from the `NextTurn` local function in `Game.cs`; when both apply, the player chooses (rule 616.1) |
+| Counters put on players (poison, experience) | `PlayerCountersPut` event (`Events/GameEvent.cs`), emitted wherever those counters are given (`Game.Damage.cs`, `Game.Effects.Part1.cs`, `Game.Effects.Part2.cs`, `Game.Proliferate.cs`); the `countersPlaced` triggers with `orPlayer` are queued from it in `Game.Triggers.cs` |
+| Riot granted by permanents (`nontokenCreaturesYouControlHaveRiot`) | `RiotInstances` (`Game.Priority.cs`), used as a creature enters |
+| Damage to your other creatures as counters (`preventsDamageToYourOtherCreaturesForCounters`), damage doubled for creatures with counters (`doublesDamageOfYourCreaturesWithCounters`) | the `preventCounters` damage modifier (`preventCountersStatic`) and the doubling modifier, both in `Game.Damage.cs` |
+| Draw triggers that trigger again (`drawTriggersTwice`) | `ExtraTriggersFromDrawing` (`Game.Triggers.cs`) |
+| Extra Mutagen tokens with token creation (`extraMutagenWithTokens`) | `CreateTokenEventAsync` (`Game.Effects.Helpers.cs`) counts them with the other token replacements |
+| Myriad options (`mandatory`, `playerOnly`, `notLegendary`, `sacrificeAtEndOfCombat`) | `Myriad` effect (`Abilities/Effects.cs`), run by `Game.Myriad.cs` |
+| Pay life rounds (`payLifeRounds`) | `PayLifeRounds` effect (`Abilities/Effects.cs`), run in `Game.Effects.Part4.cs` |
+| Graft (rule 702.58) and moving counters of one kind (`moveCounter`) | `MoveCounters` effect (`Abilities/Effects.cs`); `Graft` is in the scripted keyword list in `CardFactory` (`Arcanum.Data/CardData/CardFactory.cs`) |
+| Filters on counters (`noCounterKind`, `maxManaValueYourCounters`), conditions and quantities (`aPlayerLifeAtMost` with `"halfStarting"`, `triggeredAttacksPlayer`, `opponentsAttackedThisTurn`, `exiledForCostManaValue`) | `Matches` (`Game.Layers.cs`) for the filters; `Game.Conditions.cs` and `Game.Quantities.cs` for the rest |
+| Protection from colors outside the commander's color identity (`protectionFromColorsOutsideCommanderIdentity`) | `ProtectionFromColorsOutsideCommanderIdentity` on `StaticAbility` (`Abilities/StaticAbility.cs`), applied in `Game.Layers.cs` |
 
 **Where a new effect goes.** `ApplyAsync` (`Game.Effects.cs`) calls `ApplyGroup1Async`, `ApplyGroup2Async`, `ApplyGroup3Async`
 and `ApplyGroup4Async` in that order (`Game.Effects.Part1.cs` to `Part4.cs`); each returns false for an effect it does not handle,
@@ -221,6 +268,48 @@ so the first part with a matching `case` runs it. The order of the cases inside 
 overlapping patterns resolve by position), so add a new effect record as a `case` in the part and position next to the closest related
 cases, not at the end of a file. Helpers that cases call go in `Game.Effects.Helpers.cs`, counter placement in `Game.Counters.cs`,
 and quantities in `Game.Quantities.cs`.
+
+## Board view
+
+The board shows one table at a time (compact) or every table at once (full). `Settings.BoardView` is "auto", "compact" or "full";
+"auto" is compact on a screen under 9 inches (diagonal, from its pixel size and density). In the compact view a side's cards scale
+with its height, and the career table pictures are not drawn (`GameBoard.AtTable` is false).
+
+| Piece | Where |
+|-------|-------|
+| Setting, `CompactBoard`, `SmallScreen`, `CheckScreen`; small screens draw the interface `SmallScreenScale` (1.5) bigger | `scripts/Client/Settings.cs`; the "Board view" row in `scripts/UI/Menu/SettingsScreen.cs`; `App._Process` (`scripts/Client/App.cs`) |
+| Layout of the shown table and the strip of this screen's cards (`PlaceAreas`, run first in `Refresh`; `StripDivider` 0.66, `StripWithHandDivider` 0.5; `ScaleFor`, `UsualSideHeight`); the stack (`_stackView`) sits near the top, over the table shown large | `scripts/UI/Board/GameBoard.Compact.cs` |
+| Hand button, and the hand opening by itself for a decision about cards in it | `GameBoard.Compact.cs` (`_handButton`, `_handOpen`, `handWanted`) |
+| The list of players: life buttons pick attack and target choices; name buttons show a table, a second press follows the turn again | `GameBoard.Compact.cs` (`RefreshPlayerList`, `_viewed`); a new turn resets the view (`_compactTurn`) |
+| Re-checking the view every 0.5 s (a console taken out of its dock) | `GameBoard.Compact.cs` (`CheckScreen`), called from `GameBoard._Process` |
+| Per-side hand, strip and pile settings (`RightInset`, `HideHand`, `CardScale`; piles never below `PileScale` 0.8) | `scripts/UI/Board/PlayerArea.cs` |
+| Banner of the announcer centred at 0.27 of the board's height | `scripts/UI/Board/Announcer.cs` |
+
+## Touch input
+
+A touch is detected from `InputEventScreenTouch`; a real mouse motion switches back (`TrackPointer`, from `GameBoard._Input`).
+The first touch on a card picks it and shows the preview. A touch on the picked card again does what a click does, and so does every
+touch after that while it stays picked. A hand card can be slid out to play it after its first touch (`DragState.PlaysOnRelease`
+false). A touch elsewhere puts the preview away. Hover ends do not hide the preview on touch.
+
+| Piece | Where |
+|-------|-------|
+| `_touch`, `TouchActs`, `PutPreviewAwayIfMissed`, `HoverEnded` | `scripts/UI/Board/GameBoard.Touch.cs`; `OnCardClicked` and `_Input` in `scripts/UI/Board/GameBoard.cs` |
+| Slide-out play (`DragState`, `PlaysOnRelease`) | `scripts/UI/Board/GameBoard.cs` |
+| Finger slide that scrolls (14 px deadzone, glide after release, the press under it cancelled), and the right stick scrolling (focus, else the control under the pointer, else the front-most list) | `scripts/UI/ScrollGestures.cs`; added as a child of `App` in `App._Ready` (`scripts/Client/App.cs`) |
+| Controller pointer: the left stick moves a gold dot that sends mouse events (`ui_accept` left click, `ui_cancel` right click while it shows; fades after 4 s unused; a touch or real mouse fades it at once) | `scripts/UI/VirtualPointer.cs`; added as a child of `App` in `App._Ready` (`scripts/Client/App.cs`) |
+
+## Stops panel
+
+The stops panel sets the stops per step, for opponents' turns and for this player's own turn, and full control. It opens when the
+phase bar is touched in the compact view, or with the controller's top face button (`JoyButton.Y`). It is bound to the session's
+`AutoPassPolicy` and works with the directional pad; it is drawn smaller when the board is too short for it.
+
+| Piece | Where |
+|-------|-------|
+| Panel: toggles, `Bind`, `Open`, `Close`, focus | `scripts/UI/Board/StopsPanel.cs` |
+| Phase bar: `OpensPanel` (touch opens the panel instead of the small markers), `PanelRequested`; the shared `Steps`, `StopHint`, `OwnStop`, `OpponentStop` | `scripts/UI/Board/PhaseBar.cs` |
+| Controller button | `scripts/UI/Board/GameBoard.cs` (`_UnhandledInput`) |
 
 ## Commander suggestions
 
@@ -326,12 +415,17 @@ service seals a career's checked actions, and online career events run through i
 | Service: online tables, host reports, results, leaderboards (SQLite) | `server/Arcanum.CareerService/EventDesk.cs` |
 | Service: checked careers (SQLite) | `server/Arcanum.CareerService/CareerStore.cs` |
 | Service: EOS Connect ID token check | `server/Arcanum.CareerService/EosIdentity.cs` |
+| Service: device sign-in links (`/auth/link`, `/link`, `/link/callback`) | `server/Arcanum.CareerService/DiscordLinks.cs` |
+| Service: cloud files (`/cloud/{name}`, `CloudFile`, `SaveCloudFile`) | `server/Arcanum.CareerService/CareerStore.cs` |
 | Service: career world per content version, built at start | `server/Arcanum.CareerService/CareerWorlds.cs` |
 | Service: systemd unit, Caddy, deploy scripts | `server/Arcanum.CareerService/deploy/` |
 | Client: sync and checked status | `scripts/Client/CareerService.Check.cs` |
 | Client: check-in, table, result, leaderboards | `scripts/Client/CareerService.Online.cs` |
 | Client: the table's unlisted lobby, started when its people are in | `scripts/Client/OnlineService.CareerTable.cs` |
-| Client: EOS ID token (`IdTokenAsync`, `IIdentityTokens`) | `scripts/Client/OnlineService.Directory.cs`, `scripts/Client/Eos/EosOnlineServices.cs` |
+| Client: EOS ID token (`IdTokenAsync`, `IIdentityTokens`) | `scripts/Client/OnlineService.Directory.cs`, `scripts/Client/Eos/EosOnlineServices.cs`; without the services' library, `scripts/Client/Eos/EosWebIdentity.cs` |
+| Client: Discord sign-in, browser or device code (`DiscordSignIn.LinkAsync`, `Account.HasBrowser`, `AccountPrompt.ShowCode`) | `src/Arcanum.Net/Services/DiscordSignIn.cs`, `scripts/Client/Account.cs`, `scripts/UI/Menu/AccountPrompt.cs` |
+| Client: cloud files on the career service (`CloudAsync`) | `scripts/Client/ServiceCloud.cs`, `scripts/Client/OnlineService.Directory.cs` |
+| Client: file times where the file system can't set them (`file-times.json`) | `scripts/Client/FileTimes.cs` |
 | Client: online event screen and standings | `scripts/UI/Career/EventScreen.Online.cs`, `scripts/UI/Career/CareerScreen.Standings.cs` |
 | Tests | `tests/Arcanum.Data.Tests/CareerSealTests.cs`, `tests/Arcanum.Data.Tests/OnlineEventsTests.cs` |
 
@@ -348,7 +442,12 @@ service seals a career's checked actions, and online career events run through i
 6. Write a test in `tests/Arcanum.Engine.Tests` with invented cards (see `HeroesTests.Make` for building one from a script).
 7. Document the vocabulary in `card-scripts.md`.
 8. Run `dotnet build Arcanum.csproj`, the test projects, and a soak of the set that needs it (`SetGamesTests`, environment variables
-   `ARCANUM_MODULE_PATH` (absolute), `ARCANUM_CARD_FILE`, `ARCANUM_SMOKE_SET`, `ARCANUM_SMOKE_GAMES`).
+   `ARCANUM_MODULE_PATH` (absolute), `ARCANUM_SMOKE_SET`, `ARCANUM_SMOKE_GAMES`).
+   The real card data comes from `ARCANUM_CARD_FILE` when it is set (optional). Otherwise the checks use the card data the game
+   downloaded and converted for the module's current version, `user://card_data/<module id>/cards.v*-<module version>.jsonl.gz`
+   (on Linux, `~/.local/share/godot/app_userdata/Arcanum/card_data/<module id>/`). Start the game once with that module version
+   to create it. Without card data, the set and commander soaks fail with a message saying so; the booster and script coverage
+   checks skip.
 
 
 ---
