@@ -8,9 +8,13 @@
 ## Running from source
 - `dotnet test Arcanum.sln` runs every test suite (engine, data, network).
 - Open the project folder in Godot .NET and press Play, or run `godot --path .` from a terminal.
-- Content modules: in editor builds a module checked out next to the project folder (`../arcanum-classic`) is
-  found automatically; otherwise set `ARCANUM_MODULE_PATH` or install it under `user://modules/<module-id>`
-  (Extras → "Install module from zip…" does this from a module's release zip).
+- Content modules: the game knows no module by name. `ContentLoader.FindModuleDirectory` takes `ARCANUM_MODULE_PATH`
+  first, then in editor builds the first folder next to the project folder that holds `manifest.json` and `sources.json`
+  (a module checkout), then the installed module under `user://modules`. With several
+  installed, the one installed last is used: the installer sets the time of the module's `manifest.json` to the install
+  time. Install with Extras → "Install module from zip…" (from a module's release zip) or by copying the module into
+  `user://modules/<module-id>`. A module folder copied in is read as it is: its scripts come from `scripts/`, and its card
+  data is downloaded and made at the first start unless the folder holds `card-data.bin`.
 
 ## Interface art
 The gold frames, buttons and dividers come from a private art pack that is not in this repository (`ui-art/` is
@@ -79,11 +83,15 @@ Environment variables useful while developing and testing:
 | `ARCANUM_CAREER_AUTO=online` | On an online event's screen, checks in as soon as check-in opens (once per run) |
 | `ARCANUM_CAREER_TABLE=<n>` | Every career match and event is played at the store's n-th table (from 1) |
 | `ARCANUM_CAREER_MATS=<mine>,<theirs>` | Career matches show those playmat ids on the two seats (`none` for no playmat) |
-| `ARCANUM_MODULE_PATH=<dir>` | Use a content module from this folder |
+| `ARCANUM_MODULE_PATH=<dir>` | Use a content module from this folder (it must hold `manifest.json` and `sources.json`); the module zips next to the game are not offered |
 | `ARCANUM_UPDATE_FROM=<version>` | The update check runs as if the game were that version (shows the update dialog; outside an exported build it offers the download page) |
 | `ARCANUM_OPEN=online` | The main menu opens the online screen at once (exported builds can't be given a scene) |
 | `ARCANUM_OPEN=game` | The main menu opens a game with the module's sample decks at once (devices without a command line, e.g. automatic test runs; `ARCANUM_VS_BOT`, `ARCANUM_AUTOPLAY` and the other quick-start switches apply) |
+| `ARCANUM_OPEN=booster` | The main menu opens a booster of the module's first set (the first with a pack image) over the title screen once the cards are loaded. Normally the pack cuts itself open after a short delay; this one waits for a swipe however long it takes, so its look can be checked with screenshots |
 | `ARCANUM_SHOTS=<folder>[,seconds]` | Saves a numbered picture of the screen (`0001.png`, `0002.png`…) every 20 s, or every `seconds`, while the game plays on. Unlike `ARCANUM_SHOT` it doesn't quit (long test runs) |
+| `ARCANUM_PAD_SOAK=<seconds>[,ms]` | Plays with nothing but controller buttons pressed at random (the arrows, confirm and back, weighted roughly as a player uses them), one press every 300 ms or every `ms`, for that many seconds, then quits. It starts a game with the module's sample decks (use with `ARCANUM_VS_BOT=1`), and starts another whenever the table is left. It prints lines starting with `PAD SOAK:`: a stall when the main thread stops for over two seconds, each time the table was left, and a summary at the end (presses per button, games started, stalls, last turn). `ARCANUM_SEED` makes the presses repeatable; with `ARCANUM_SHOTS` it leaves pictures to look over. To keep the player's own settings and career untouched, run it with a separate HOME / XDG_DATA_HOME (copy card_data and settings.json there) |
+| `ARCANUM_PAD_PLAY=1` (with `ARCANUM_VS_BOT=1`) | The player's side plays the way the autopilot would (lands, then spells, attacking with everything, the first legal targets), but only by pressing controller buttons: the arrows move the focus, confirm presses it, and a choice the buttons can't make is printed as `PAD PLAY: stuck` (with what was wanted) and answered directly so the game goes on. With `ARCANUM_SHOTS` it saves a picture of each stuck choice (with and without the player's own half). Each choice made with the buttons is printed as `PAD PLAY: <decision type>: <steps pressed> (<presses> presses)`. When the game ends it prints `PAD PLAY: game over on turn <n>` with the choices made, the stuck ones and the presses, then quits after three seconds |
+| `ARCANUM_PAD_PLAY_GAMES=<n>` | With `ARCANUM_PAD_PLAY=1`: plays n games (default 1). Each game after the first is dealt from the next `ARCANUM_SEED` (default 1, plus one per game) and the scene is reloaded; the game quits after the last one |
 
 Online play can be tested with two instances on one machine (run `res://scenes/online/Online.tscn`; add
 `ARCANUM_AUTOPLAY=1` so the players play themselves):
