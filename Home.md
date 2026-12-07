@@ -22,6 +22,6 @@ with a clean, modern board.
 - [Roadmap](Roadmap)
 
 ## Releases
-- [All release notes](Releases) (latest: [v0.58.0](Release-v0.58.0))
+- [All release notes](Releases) (latest: [v0.58.1](Release-v0.58.1))
 
 Source code, downloads and issues: https://github.com/cucsijuan/arcanum
