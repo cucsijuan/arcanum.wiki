@@ -16,16 +16,18 @@ Download the game from the project's releases page on GitHub. Each release has t
 Unzip the file into a folder of your choice and start the game from that folder.
 
 The game checks for a newer version when it starts (see [Settings](Settings)). If it can't update itself, it
-opens the release page for you.
+opens the release page for you. A copy installed with the itch app is updated by that app, not by the game.
 
 ## Install a content module
 
 The content module holds the card data, the card rules, the formats, the sample decks and the career's store.
 Without one, the game runs with a small set of generic demo cards, and Draft, Sealed and Career are not available.
+At start, with no module installed and no zip next to the game, a **No content module** dialog says so. **Play the demo**
+goes on with the demo cards; **Install from a zip…** installs the zip you choose at once, so no restart is needed.
 
 To install a module:
 
-1. Download the module's zip from its releases page.
+1. Download a module's zip from its releases page (the modules you can get are listed in the README's [Available modules](https://github.com/cucsijuan/arcanum#available-modules)).
 2. In the game, open **Extras** from the main menu.
 3. Click **Install module from zip…** and choose the zip.
 4. Restart the game when it asks.
@@ -49,6 +51,7 @@ name, version and license.
 
 The first time you start the game, a **Welcome to Arcanum** dialog asks for your name. Other players see this name
 online, and the first seat on this device uses it. You can change it later in [Settings](Settings).
+The dialog waits until the questions about a module (see above) are answered.
 
 ## The main menu
 
